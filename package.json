@@ -1,0 +1,28 @@
+{
+  "name": "live-captions-agent",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A voice agent built on ElevenLabs Agents that shows the user's words live while they speak, plus connection health (latency, VAD, context usage).",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@elevenlabs/react": "^1.26.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.0.0",
+    "vitest": "^4.0.0"
+  }
+}
