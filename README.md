@@ -33,7 +33,7 @@ The **Live caption events** counter shows how many interim transcripts arrived. 
 
 ## How it works
 
-- [`src/transcript.ts`](src/transcript.ts) is a small, framework-free reducer: interim text for the current turn (keyed by `event_id`, so a late event from an older turn can't overwrite a newer one), final messages, and clearing the interim text when the agent starts speaking. It is unit-tested in [`src/transcript.test.ts`](src/transcript.test.ts).
+- [`src/transcript.ts`](src/transcript.ts) is a small, framework-free reducer: interim text for the current turn (keyed by `event_id`, so a late event from an older turn can't overwrite a newer one), final messages (applying `agent_response_correction` when you interrupt the agent), and closing your turn when the agent starts speaking or the call ends, so late interim events for a finished turn are dropped. It is unit-tested in [`src/transcript.test.ts`](src/transcript.test.ts).
 - [`src/App.tsx`](src/App.tsx) wires it to `useConversation`. `@elevenlabs/react` 1.26 has no dedicated callback for interim transcripts, so the app reads them from `onIncomingEvent`. [elevenlabs/packages#1266](https://github.com/elevenlabs/packages/pull/1266) proposes a typed `onTentativeUserTranscript` callback; once it ships, the wiring becomes:
 
 ```tsx
