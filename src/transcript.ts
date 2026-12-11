@@ -5,32 +5,53 @@
  * server can also send `tentative_user_transcript` events (enable them in the
  * agent's client events): each one carries the whole interim text of the
  * current turn so far, which can still change. We show that as a "ghost"
- * bubble and replace it with the final transcript when it arrives.
+ * bubble and replace it with the final transcript when the turn ends.
+ *
+ * The reducer is pure, so React can safely replay it (StrictMode does).
  */
 
 export type Speaker = "user" | "agent";
 
 export interface TranscriptEntry {
+  /** Unique within the transcript; usable as a React key. */
   id: string;
   speaker: Speaker;
   text: string;
+  eventId?: number;
 }
 
 export interface TranscriptState {
   entries: TranscriptEntry[];
   /** Interim text of the user's current turn, or null when there is none. */
   live: { text: string; eventId: number } | null;
+  /**
+   * The newest user turn that has ended (final transcript, agent started
+   * speaking, or call ended). Interim text for it or for older turns is stale.
+   */
+  lastClosedTurn: number;
 }
 
 export type TranscriptAction =
   | { type: "tentative"; text: string; eventId: number }
   | { type: "final"; speaker: Speaker; text: string; eventId?: number }
-  | { type: "agent-started" }
+  | { type: "agent-correction"; eventId: number; text: string }
+  | { type: "turn-ended" }
   | { type: "reset" };
 
-export const initialTranscript: TranscriptState = { entries: [], live: null };
+export const initialTranscript: TranscriptState = {
+  entries: [],
+  live: null,
+  lastClosedTurn: -1,
+};
 
-let fallbackId = 0;
+function closeLiveTurn(state: TranscriptState): TranscriptState {
+  if (!state.live) return state;
+  return {
+    ...state,
+    live: null,
+    lastClosedTurn: Math.max(state.lastClosedTurn, state.live.eventId),
+  };
+}
 
 export function transcriptReducer(
   state: TranscriptState,
@@ -38,37 +59,89 @@ export function transcriptReducer(
 ): TranscriptState {
   switch (action.type) {
     case "tentative": {
+      // Interim text for a turn that has already ended, or for an older turn
+      // than the one on screen, arrived late: ignore it.
+      if (action.eventId <= state.lastClosedTurn) return state;
+      if (state.live && action.eventId < state.live.eventId) return state;
+
       const text = action.text.trim();
-      // An older turn's interim text can arrive late; never let it replace a
-      // newer one.
-      if (state.live && action.eventId < state.live.eventId) {
-        return state;
-      }
       if (!text) {
-        return state.live ? { ...state, live: null } : state;
+        return state.live?.eventId === action.eventId
+          ? { ...state, live: null }
+          : state;
       }
       if (state.live?.text === text && state.live.eventId === action.eventId) {
         return state;
       }
       return { ...state, live: { text, eventId: action.eventId } };
     }
+
     case "final": {
       const text = action.text.trim();
-      const id =
-        action.eventId !== undefined
-          ? `${action.speaker}-${action.eventId}`
-          : `${action.speaker}-local-${++fallbackId}`;
-      const entries = text
-        ? [...state.entries, { id, speaker: action.speaker, text }]
-        : state.entries;
-      // The user's final transcript supersedes the interim one.
-      const live = action.speaker === "user" ? null : state.live;
-      return { entries, live };
+      const last = state.entries.at(-1);
+      const isResend =
+        last !== undefined &&
+        last.speaker === action.speaker &&
+        last.eventId === action.eventId &&
+        last.text === text;
+
+      const entries =
+        text && !isResend
+          ? [
+              ...state.entries,
+              {
+                // The entry count keeps ids unique even when one turn sends
+                // several messages with the same event_id.
+                id: `${action.speaker}-${action.eventId ?? "local"}-${state.entries.length}`,
+                speaker: action.speaker,
+                text,
+                eventId: action.eventId,
+              },
+            ]
+          : state.entries;
+
+      if (action.speaker !== "user") {
+        return entries === state.entries ? state : { ...state, entries };
+      }
+
+      // The user's final transcript ends their turn. It only replaces the
+      // interim text if that text belongs to this turn or an older one: the
+      // user may already be speaking again.
+      const closes =
+        action.eventId === undefined ||
+        !state.live ||
+        state.live.eventId <= action.eventId;
+      const lastClosedTurn = Math.max(
+        state.lastClosedTurn,
+        action.eventId ?? state.live?.eventId ?? -1
+      );
+      return {
+        entries,
+        live: closes ? null : state.live,
+        lastClosedTurn,
+      };
     }
-    case "agent-started":
-      // If the agent starts talking, the user's turn is over even if no final
-      // transcript was produced (for example, nothing intelligible was said).
-      return state.live ? { ...state, live: null } : state;
+
+    case "agent-correction": {
+      // After an interruption the server sends the part of the response that
+      // was actually spoken. Update the latest agent message of that turn.
+      const index = state.entries.findLastIndex(
+        entry => entry.speaker === "agent" && entry.eventId === action.eventId
+      );
+      const text = action.text.trim();
+      if (index === -1 || !text || state.entries[index].text === text) {
+        return state;
+      }
+      const entries = state.entries.slice();
+      entries[index] = { ...entries[index], text };
+      return { ...state, entries };
+    }
+
+    case "turn-ended":
+      // The agent started speaking or the call ended: the user's turn is over
+      // even if no final transcript was produced.
+      return closeLiveTurn(state);
+
     case "reset":
       return initialTranscript;
   }

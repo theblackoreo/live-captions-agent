@@ -58,7 +58,17 @@ function LiveCaptionsAgent() {
       }
     },
     onModeChange: ({ mode }) => {
-      if (mode === "speaking") dispatch({ type: "agent-started" });
+      if (mode === "speaking") dispatch({ type: "turn-ended" });
+    },
+    onAgentResponseCorrection: ({ event_id, corrected_agent_response }) =>
+      dispatch({
+        type: "agent-correction",
+        eventId: event_id,
+        text: corrected_agent_response,
+      }),
+    onDisconnect: () => {
+      dispatch({ type: "turn-ended" });
+      setHealth(current => ({ ...current, vadScore: 0, pingMs: null }));
     },
     onVadScore: ({ vadScore }) =>
       setHealth(current => ({ ...current, vadScore })),
@@ -74,7 +84,8 @@ function LiveCaptionsAgent() {
   });
 
   const { status, isSpeaking } = conversation;
-  const active = status === "connected" || status === "connecting";
+  // Anything but "disconnected" (including "error") still has a session to end.
+  const active = status !== "disconnected";
 
   const start = async () => {
     setError(null);
@@ -214,9 +225,24 @@ function Transcript({
   transcript: ReturnType<typeof transcriptReducer>;
 }) {
   const endRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+
+  // Follow new text only while the reader is already at the bottom, so
+  // scrolling back to read earlier turns isn't interrupted.
+  useEffect(() => {
+    const onScroll = () => {
+      const { scrollY, innerHeight } = window;
+      followRef.current =
+        scrollY + innerHeight >= document.documentElement.scrollHeight - 80;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+    if (followRef.current) {
+      endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+    }
   }, [transcript]);
 
   if (transcript.entries.length === 0 && !transcript.live) {
@@ -228,14 +254,21 @@ function Transcript({
   }
 
   return (
-    <section className="transcript" aria-live="polite">
-      {transcript.entries.map(entry => (
-        <p key={entry.id} className={`bubble ${entry.speaker}`}>
-          {entry.text}
-        </p>
-      ))}
+    <section className="transcript">
+      {/* Only finished messages are announced; interim text changes too often. */}
+      <div aria-live="polite" aria-relevant="additions">
+        {transcript.entries.map(entry => (
+          <p key={entry.id} className={`bubble ${entry.speaker}`}>
+            {entry.text}
+          </p>
+        ))}
+      </div>
       {transcript.live && (
-        <p className="bubble user live" aria-label="What you are saying">
+        <p
+          className="bubble user live"
+          aria-live="off"
+          aria-label="What you are saying"
+        >
           {transcript.live.text}
           <span className="cursor" aria-hidden="true" />
         </p>

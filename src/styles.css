@@ -133,7 +133,8 @@ meter {
   padding: 40px 0;
 }
 
-.transcript {
+.transcript,
+.transcript > div {
   display: flex;
   flex-direction: column;
   gap: 8px;
